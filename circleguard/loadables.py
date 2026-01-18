@@ -740,6 +740,7 @@ class Replay(Loadable):
         # This results in identical behavior with previous versions of
         # circlecore, before osrparse supported non-std gamemodes.
         if not isinstance(replay_data[0], ReplayEventOsu):
+            raise ValueError("This replay's replay data was invalid.")
             self.replay_data = None
             return
 
@@ -957,9 +958,8 @@ class ReplayMap(Replay):
     * count_300
     * count_100
     * count_50
-    * count_geki
-    * count_katu
     * count_miss
+    * statistics
     * score
     * max_combo
     * is_perfect_combo
@@ -1014,23 +1014,25 @@ class ReplayMap(Replay):
             info = loader.replay_info(self.beatmap_id, user_id=self.user_id,
                 mods=self.mods)
 
-        self.timestamp = info.date
+        self.log.debug("loaded info: %s", info)
+        self.timestamp = info.ended_at
         # estimate version with timestamp, this is only accurate if the user
         # keeps their game up to date
         self.game_version = GameVersion.from_datetime(self.timestamp,
             concrete=False)
-        self.username = info.username
-        self.mods = info.mods
-        self.replay_id = info.replay_id
-        self.count_100 = info.count_100
-        self.count_300 = info.count_300
-        self.count_50 = info.count_50
-        self.count_geki = info.count_geki
-        self.count_katu = info.count_katu
-        self.count_miss = info.count_miss
-        self.score = info.score
+        self.username = info.user_id
+        modstring = Mod([mod.acronym for mod in info.mods])
+        # raise ValueError("modstrings: %s" % modstring)
+        self.mods = modstring
+        self.replay_id = info.id
+        self.count_100 = info.statistics.ok if info.statistics.ok is not None else 0
+        self.count_300 = info.statistics.great if info.statistics.great is not None else 0
+        self.count_50 = info.statistics.meh if info.statistics.meh is not None else 0
+        self.count_miss = info.statistics.miss if info.statistics.miss is not None else 0
+        self.statistics = info.statistics
+        self.score = info.total_score_without_mods
         self.max_combo = info.max_combo
-        self.is_perfect_combo = info.perfect
+        self.is_perfect_combo = info.is_perfect_combo
         self.pp = info.pp
 
         replay_data = loader.replay_data(info, cache=cache)

@@ -75,7 +75,7 @@ class Circleguard:
     SIM_LIMIT = 17
     CORR_LIMIT = 0.99
 
-    def __init__(self, key, db_path=None, slider_dir=None, loader=None,
+    def __init__(self, key, client_id, client_secret, db_path=None, slider_dir=None, loader=None,
         cache=True
     ):
         self.log = logging.getLogger(__name__)
@@ -85,7 +85,7 @@ class Circleguard:
         if loader:
             self.loader = loader
         else:
-            self.loader = Loader(key, db_path, write_to_cache=cache)
+            self.loader = Loader(key, client_id, client_secret, db_path, write_to_cache=cache)
 
         if slider_dir:
             slider_dir = Path(slider_dir)
@@ -780,7 +780,7 @@ class KeylessCircleguard(Circleguard):
     """
 
     def __init__(self, db_path=None, slider_dir=None, cache=True):
-        super().__init__("INVALID_KEY", db_path, slider_dir, cache=cache)
+        super().__init__("INVALID_KEY", "INVALID_CLIENT_ID", "INVALID_CLIENT_SECRET", db_path, slider_dir, cache=cache)
 
     def load(self, loadable):
         loadable.load(None, self.cache)

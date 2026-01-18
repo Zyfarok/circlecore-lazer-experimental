@@ -7,7 +7,7 @@ import sqlite3
 import wtc
 
 import osrparse
-from ossapi import OssapiV1, ReplayUnavailableException
+from ossapi import OssapiV1, ReplayUnavailableException, Ossapi
 
 from circleguard.utils import TRACE
 from circleguard.span import Span
@@ -87,8 +87,9 @@ class Loader:
     MAX_MAP_SPAN = Span("1-100")
     MAX_USER_SPAN = Span("1-100")
 
-    def __init__(self, key, cache_path=None, write_to_cache=True):
+    def __init__(self, key, client_id, client_secret, cache_path=None, write_to_cache=True):
         self.api = OssapiV1(key)
+        self.apiv2 = Ossapi(client_id, client_secret)
         self.log = logging.getLogger(__name__)
 
         self._conn = None
@@ -161,8 +162,14 @@ class Loader:
         if span:
             api_limit = max(span)
         mods = None if mods is None else mods.value
-        scores = self.api.get_scores(beatmap_id, mode=0, limit=api_limit,
-            user=user_id, mods=mods)
+
+        # scores = self.api.get_scores(beatmap_id, user=user_id, mode=0)
+        if user_id:
+            scores = self.apiv2.beatmap_user_scores(beatmap_id, user_id, mode="osu")
+        else:
+            scores = self.apiv2.beatmap_scores(beatmap_id, mode="osu", limit=api_limit, mods=mods)
+
+        self.log.log(TRACE, "scores[%d]: %s", len(scores), scores)
 
         if scores == []:
             # The logic below allows us to load eg
@@ -239,7 +246,7 @@ class Loader:
         return scores
 
 
-    def load_replay_data(self, beatmap_id, user_id, mods=None):
+    def load_replay_data(self, score_id, mods=None):
         """
         Retrieves replay data from the api.
 
@@ -267,12 +274,12 @@ class Loader:
         the actual api request.
         """
 
-        self.log.log(TRACE, "Requesting replay data by user %d on map %d with "
-            "mods %s", user_id, beatmap_id, mods)
-        mods = None if mods is None else mods.value
-        content = self.api.get_replay(beatmap_id=beatmap_id, user=user_id,
-            mods=mods, mode=0)
-        return base64.b64decode(content)
+        self.log.log(TRACE, "Requesting replay data for score %s", score_id)
+        mods = None if mods is None else mods
+        content = self.apiv2.download_score(score_id=score_id)
+        # return base64.b64decode(content)
+        # self.log.log(TRACE, "Replay data loaded: %s", content)
+        return content
 
     @check_cache
     def replay_data(self, replay_info, cache=None):
@@ -303,29 +310,31 @@ class Loader:
         user_id = replay_info.user_id
         beatmap_id = replay_info.beatmap_id
         mods = replay_info.mods
-        if not replay_info.replay_available:
+        if not replay_info.has_replay:
             self.log.debug("Replay data by user %d on map %d with mods %s not "
                 "available", user_id, beatmap_id, mods)
             return None
 
-        lzma_bytes = self.load_replay_data(beatmap_id, user_id, mods)
-        # TODO can this ever be `None`? shouldn't the `base64.b64decode` call in
-        # `self.load_replay_data` error on a `None` value? in other words, I
-        # don't see how the decode function could ever return `None`.
-        if lzma_bytes is None:
-            raise ReplayUnavailableException("The api guaranteed there "
-                "would be a replay available, but we did not receive any data.")
-        try:
-            replay_data = osrparse.parse_replay_data(lzma_bytes, decoded=True)
-        # see https://github.com/circleguard/circlecore/issues/61
-        # api sometimes returns corrupt replays
-        except LZMAError:
-            self.log.warning("lzma from %r could not be decompressed, api "
-                "returned corrupt replay", replay_info)
-            return None
+        replay_data = self.load_replay_data(replay_info.id, mods)
+        # # lzma_bytes = replay_info.download()
+        # # TODO can this ever be `None`? shouldn't the `base64.b64decode` call in
+        # # `self.load_replay_data` error on a `None` value? in other words, I
+        # # don't see how the decode function could ever return `None`.
+        # if lzma_bytes is None:
+        #     raise ReplayUnavailableException("The api guaranteed there "
+        #         "would be a replay available, but we did not receive any data.")
+        # try:
+        #     # replay_data = osrparse.parse_replay_data(lzma_bytes, decoded=True)
+        #     replay_data = osrparse.parse_replay_data(lzma_bytes, decoded=True)
+        # # see https://github.com/circleguard/circlecore/issues/61
+        # # api sometimes returns corrupt replays
+        # except LZMAError:
+        #     self.log.warning("lzma from %r could not be decompressed, api "
+        #         "returned corrupt replay", replay_info)
+        #     return None
         if cache:
-            self._cache(lzma_bytes, replay_info)
-        return replay_data
+            self._cache(replay_data.replay_data, replay_info)
+        return replay_data.replay_data
 
     # TODO make this check cache for the replay
     def replay_data_from_id(self, replay_id, _cache):
@@ -499,19 +508,19 @@ class Loader:
         replay_info: :class:`~circleguard.loader.ReplayInfo`
             The ReplayInfo object representing this replay.
         """
-        if not self.write_to_cache:
-            return
+        # if not self.write_to_cache:
+        #     return
 
-        compressed_bytes = lzma_bytes
-        beatmap_id = replay_info.beatmap_id
-        user_id = replay_info.user_id
-        mods = replay_info.mods.value
-        replay_id = replay_info.replay_id
+        # compressed_bytes = lzma_bytes
+        # beatmap_id = replay_info.beatmap_id
+        # user_id = replay_info.user_id
+        # mods = replay_info.mods
+        # replay_id = replay_info.replay_id
 
-        self.log.log(TRACE, "Writing compressed lzma to db")
-        self._cursor.execute("INSERT INTO replays VALUES(?, ?, ?, ?, ?)",
-            [beatmap_id, user_id, compressed_bytes, replay_id, mods])
-        self._conn.commit()
+        # self.log.log(TRACE, "Writing compressed lzma to db")
+        # self._cursor.execute("INSERT INTO replays VALUES(?, ?, ?, ?, ?)",
+        #     [beatmap_id, user_id, compressed_bytes, replay_id, mods])
+        # self._conn.commit()
 
     def _check_cache(self, replay_info):
         """
@@ -531,7 +540,7 @@ class Loader:
         if not self.read_from_cache:
             return None
 
-        replay_id = replay_info.replay_id
+        replay_id = replay_info.id
 
         self.log.log(TRACE, "Checking cache for replay info %s", replay_info)
         result = self._cursor.execute("SELECT replay_data FROM replays WHERE "
